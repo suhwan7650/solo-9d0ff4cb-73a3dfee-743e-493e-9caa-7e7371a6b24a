@@ -89,7 +89,11 @@ def main() -> int:
               acc_nodes == ["acc_relu", "acc_mul", "acc_add"], str(acc_nodes))
         cb = ex["copy_bytes"]
         check("mixed: 跨端复制 96B（3x32 H2D）",
-              cb == {"host_to_accel": 96, "accel_to_host": 0, "total": 96}, str(cb))
+              cb["host_to_accel"] == 96 and cb["accel_to_host"] == 0
+              and cb["total"] == 96, str(cb))
+        check("mixed: 稠密路径不产生掩码/索引附加字节",
+              cb.get("mask_bytes", 0) == 0 and cb.get("index_bytes", 0) == 0,
+              str(cb))
         check("mixed: 与全程 CPU 逐位一致",
               mixed["cpu_reference"]["exact_match"] is True,
               f"maxdiff={mixed['cpu_reference']['max_abs_diff']}")
@@ -128,7 +132,8 @@ def main() -> int:
               str([(o["node"], o["status"]) for o in ex["failed_accel_attempts"]]))
         cb = ex["copy_bytes"]
         check("fault: 记账 H2D=64 / D2H=32 / total=96",
-              cb == {"host_to_accel": 64, "accel_to_host": 32, "total": 96}, str(cb))
+              cb["host_to_accel"] == 64 and cb["accel_to_host"] == 32
+              and cb["total"] == 96, str(cb))
         check("fault: 回退复制 seq 指向 acc_relu D2H",
               fe and fe["fallback_copy_seqs"] == [3]
               and ex["copies"][2]["tensor"] == "acc_relu"

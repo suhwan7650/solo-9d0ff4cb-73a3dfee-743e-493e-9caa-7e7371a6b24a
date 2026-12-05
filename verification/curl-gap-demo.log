@@ -1,0 +1,84 @@
+### 启动命令（与 Dockerfile CMD 一致）: uvicorn app.main:app --host 0.0.0.0 --port 8000
+uvicorn 已就绪 (pid=952)
+
+### 1) GET /health
+{"status":"ok","service":"edge-hybrid-infer","version":"1.1.0","backends":["cpu","sim-accelerator"]}
+
+### 2) GET /docs（Swagger 页面）
+HTTP 200, 1035 bytes; swagger marker: swagger
+
+### 3) GET /openapi.json：新路由与 gap 示例
+window paths present: ['/api/v1/window-infer', '/api/v1/infer_window', '/api/v1/demo/window/{name}', '/api/v1/window-samples']
+window-infer examples: ['gap', 'gap_fault', 'nonfinite']
+gap example window: {'start': 1000, 'length': 8}
+
+### 4) GET /api/v1/window-samples（内置缺口样例清单）
+names: ['gap', 'gap_fault', 'nonfinite']
+
+### 5) POST /api/v1/window-infer <- samples/gap.json（两路错位缺采）
+request_id: abcedc7f4dd3 | dtype: float32
+window: {'start': 1000, 'length': 8}
+  alignment cpu_relu   valid=6 null=2 null_seq=[1002, 1006]
+  alignment acc_add    valid=4 null=4 null_seq=[1001, 1002, 1005, 1006]
+message: 缺采窗口推理完成：窗口起始 1000、长度 8；cpu_relu 空位 2/8（序号 [1002, 1006]）; acc_add 空位 4/8（序号 [1001, 1002, 1005, 1006]）；CPU 实际执行 2 个算子、模拟加速端 3 个算子；跨端复制合计 240B（H2D 240/D2H 0；值缓冲 80B + 掩码 0B + 索引 160B）；空位与数值和全程 CPU 逐位一致=True。
+results: {"cpu_relu": [0.0, 0.0, null, 0.5, 1.0, 1.0, null, 0.0], "acc_add": [0.10000000149011612, null, null, 1.100000023841858, 2.5, null, null, -0.800000011920929]}
+topo order: ['cpu_clamp', 'cpu_relu', 'acc_relu', 'acc_mul', 'acc_add']
+planned placement:
+  - cpu_clamp  clamp  -> cpu   [pinned]
+  - cpu_relu   relu   -> cpu   [pinned]
+  - acc_relu   relu   -> accel
+  - acc_mul    mul    -> accel
+  - acc_add    add    -> accel
+cpu_ops: [('cpu_clamp', 'clamp', 'ok'), ('cpu_relu', 'relu', 'ok')]
+accel_ops: [('acc_relu', 'relu', 'ok'), ('acc_mul', 'mul', 'ok'), ('acc_add', 'add', 'ok')]
+failed_attempts: []
+copies:
+  #1 host_to_accel  x          72B
+  #2 host_to_accel  scale      72B
+  #3 host_to_accel  bias       96B
+copy_bytes: {'host_to_accel': 240, 'accel_to_host': 0, 'total': 240, 'data_bytes': 80, 'mask_bytes': 0, 'index_bytes': 160}
+fault: null
+preserved: ['cpu_clamp', 'cpu_relu', 'acc_relu', 'acc_mul', 'acc_add']
+notes: []
+cpu_reference: exact_match=True allclose=True max_abs_diff=0.0
+
+### 6) POST /api/v1/window-infer <- samples/gap_fault.json（缺口 + 部分写入回退）
+request_id: ba13fc36091e | dtype: float32
+window: {'start': 1000, 'length': 8}
+  alignment cpu_relu   valid=6 null=2 null_seq=[1002, 1006]
+  alignment acc_add    valid=4 null=4 null_seq=[1001, 1002, 1005, 1006]
+message: 缺采窗口推理完成并触发中途回退：窗口起始 1000、长度 8；cpu_relu 空位 2/8（序号 [1002, 1006]）; acc_add 空位 4/8（序号 [1001, 1002, 1005, 1006]）；加速端节点 acc_mul 仅写入 4/8 个窗口元素后报错，已按原回退规则将 acc_mul, acc_add 改由 CPU 完成，保留 3 个已完成节点；跨端复制 184B（H2D 144/D2H 40；值 80B + 掩码 8B + 索引 96B）；空位与数值和全程 CPU 一致=True。
+results: {"cpu_relu": [0.0, 0.0, null, 0.5, 1.0, 1.0, null, 0.0], "acc_add": [0.10000000149011612, null, null, 1.100000023841858, 2.5, null, null, -0.800000011920929]}
+topo order: ['cpu_clamp', 'cpu_relu', 'acc_relu', 'acc_mul', 'acc_add']
+planned placement:
+  - cpu_clamp  clamp  -> cpu   [pinned]
+  - cpu_relu   relu   -> cpu   [pinned]
+  - acc_relu   relu   -> accel
+  - acc_mul    mul    -> accel
+  - acc_add    add    -> accel
+cpu_ops: [('cpu_clamp', 'clamp', 'ok'), ('cpu_relu', 'relu', 'ok'), ('acc_mul', 'mul', 'recovered_cpu'), ('acc_add', 'add', 'recovered_cpu')]
+accel_ops: [('acc_relu', 'relu', 'ok')]
+failed_attempts: [('acc_mul', 'failed_partial', '仅写入 4/8 个窗口元素后报错：SimulatedAcceleratorError: acc_mul kernel aborted after 4/8 partial window writes')]
+copies:
+  #1 host_to_accel  x          72B
+  #2 host_to_accel  scale      72B
+  #3 accel_to_host  acc_relu   40B [fallback]
+copy_bytes: {'host_to_accel': 144, 'accel_to_host': 40, 'total': 184, 'data_bytes': 80, 'mask_bytes': 8, 'index_bytes': 96}
+fault: {"node": "acc_mul", "op": "mul", "attempted_device": "accel", "written_elements": 4, "total_elements": 8, "partial_write_bytes": 16, "error": "SimulatedAcceleratorError: acc_mul kernel aborted after 4/8 partial window writes", "fallback_device": "cpu", "recomputed_nodes": ["acc_mul", "acc_add"], "preserved_nodes": ["cpu_clamp", "cpu_relu", "acc_relu"], "fallback_copy_seqs": [3]}
+preserved: ['cpu_clamp', 'cpu_relu', 'acc_relu']
+notes: []
+cpu_reference: exact_match=True allclose=True max_abs_diff=0.0
+
+### 7) POST /api/v1/window-infer <- samples/nonfinite.json（齐全但溢出 -> 400）
+{"error":"non_finite_result","detail":"以下输出在输入齐全的采样序号上算出非有限结果：big_mul@seq0","occurrences":[{"output":"big_mul","node":"big_mul","op":"mul","seq":0,"window_index":0,"value":"inf"}]}
+HTTP 400
+
+### 8) 序号越界 -> 400 window_error
+{"error":"window_error","detail":"通道 'x' 的采样序号 9999 超出窗口范围 [1000, 1003]（窗口起始 1000、长度 4）"}
+HTTP 400
+
+### 9) POST /api/v1/demo/window/gap（无需请求体的一键样例）
+缺采窗口推理完成：窗口起始 1000、长度 8；cpu_relu 空位 2/8（序号 [1002, 1006]）; acc_add 空位 4/8（序号 [1001, 1002, 1005, 1006]）；CPU 实际执行 2 个算子、模拟加速端 3 个算子；跨端复制合计 240B（H2D 240/D2H 0；值缓冲 80B + 掩码 0B + 索引 160B）；空位与数值和全程 CPU 逐位一致=True。
+results: {"cpu_relu": [0.0, 0.0, null, 0.5, 1.0, 1.0, null, 0.0], "acc_add": [0.10000000149011612, null, null, 1.100000023841858, 2.5, null, null, -0.800000011920929]}
+
+### curl 缺口样例实操完成；uvicorn 日志见 /tmp/edge-window-uvicorn.log

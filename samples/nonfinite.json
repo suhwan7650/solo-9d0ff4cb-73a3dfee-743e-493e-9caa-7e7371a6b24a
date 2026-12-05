@@ -1,0 +1,49 @@
+{
+  "window": {
+    "start": 0,
+    "length": 2
+  },
+  "channels": {
+    "a": {
+      "seq": [
+        0,
+        1
+      ],
+      "values": [
+        1e+30,
+        1e+30
+      ]
+    },
+    "b": {
+      "seq": [
+        0,
+        1
+      ],
+      "values": [
+        1e+30,
+        1.0
+      ]
+    }
+  },
+  "graph": {
+    "nodes": [
+      {
+        "id": "big_mul",
+        "op": "mul",
+        "inputs": [
+          "a",
+          "b"
+        ],
+        "device": "auto"
+      }
+    ],
+    "outputs": [
+      "big_mul"
+    ]
+  },
+  "options": {
+    "dtype": "float32",
+    "placement": "auto",
+    "fault": null
+  }
+}

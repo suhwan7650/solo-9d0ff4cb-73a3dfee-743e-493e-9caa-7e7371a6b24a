@@ -7,6 +7,11 @@ import sys
 body = json.load(sys.stdin)
 ex = body.get("execution", {})
 print("request_id:", body.get("request_id"), "| dtype:", body.get("dtype"))
+if body.get("window"):
+    print("window:", body["window"])
+    for a in body.get("alignment", []):
+        print(f"  alignment {a['output']:10s} valid={a['valid_count']} "
+              f"null={a['null_count']} null_seq={a['null_seq']}")
 print("message:", body.get("message"))
 print("results:", json.dumps(body.get("results"), ensure_ascii=False))
 print("topo order:", ex.get("order"))

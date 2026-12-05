@@ -1,0 +1,84 @@
+== [1/4] pytest ==
+......................................................                   [100%]
+=============================== warnings summary ===============================
+../tmp/pylibs/fastapi/telemetry/_api.py:10
+  /tmp/pylibs/fastapi/telemetry/_api.py:10: DeprecationWarning: The opentelemetry._logs module is deprecated since version 1.46.0 and will be removed in a future release. Use opentelemetry.logs instead.
+    from opentelemetry._logs import Logger, LoggerProvider, SeverityNumber
+
+../tmp/pylibs/fastapi/testclient.py:1
+  /tmp/pylibs/fastapi/testclient.py:1: StarletteDeprecationWarning: Using `httpx` with `starlette.testclient` is deprecated; install `httpx2` instead.
+    from starlette.testclient import TestClient as TestClient  # noqa
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+54 passed, 2 warnings in 1.32s
+== [2/4] 启动 uvicorn (端口 8011) ==
+uvicorn 已就绪 (pid=889)
+== [3/4] 端到端 HTTP 校验（稠密 infer/demo） ==
+== 目标服务: http://127.0.0.1:8011 ==
+[PASS] GET /health -> 200
+[PASS] health 声明 cpu 与 sim-accelerator
+[PASS] GET /docs -> 200 且为 Swagger 页面
+[PASS] GET /openapi.json -> 200 且含 infer 路径
+[PASS] POST /api/v1/infer (mixed) -> 200
+[PASS] mixed: CPU 实际执行 clamp 邻域分支
+[PASS] mixed: 加速端实际执行 acc 链三个算子
+[PASS] mixed: 跨端复制 96B（3x32 H2D）
+[PASS] mixed: 稠密路径不产生掩码/索引附加字节
+[PASS] mixed: 与全程 CPU 逐位一致
+[PASS] mixed: cpu_relu 数值正确
+  mixed 摘要: 混合执行完成：CPU 实际执行 2 个算子（含 clamp），模拟加速端实际执行 3 个算子；跨端复制合计 96 字节（H2D 96 / D2H 0）；与全程 CPU 逐位一致=True。
+[PASS] POST /api/v1/infer (fault) -> 200
+[PASS] fault: 记录 acc_mul 4/8 部分写入
+[PASS] fault: 重算节点为 acc_mul, acc_add
+[PASS] fault: 无关 CPU 分支已保留
+[PASS] fault: 无关分支状态仍为 ok，故障分支为 recovered_cpu
+[PASS] fault: 加速端仅 acc_relu 成功，acc_mul 记为 failed_partial
+[PASS] fault: 记账 H2D=64 / D2H=32 / total=96
+[PASS] fault: 回退复制 seq 指向 acc_relu D2H
+[PASS] fault: 最终结果与无故障混合运行完全一致
+[PASS] fault: 与全程 CPU 逐位一致
+  fault 摘要: 混合执行完成并触发中途回退：加速端在节点 acc_mul 仅写入 4/8 个元素后报错，已将 acc_mul, acc_add 改由 CPU 完成；保留分支结果 3 个节点；CPU 成功算子 4 个、加速端成功算子 1 个；跨端复制 96 字节；与全程 CPU 逐位一致=True。
+[PASS] POST /api/v1/infer (cpu) -> 200
+[PASS] cpu: 5 个算子全在 CPU、加速端 0、复制 0
+[PASS] cpu: 参考比对逐位一致
+[PASS] POST /api/v1/demo/fault -> 200 且含回退事件
+[PASS] 非法图 -> 400 graph_error
+
+== 26/26 项检查通过 ==
+端到端实测全部通过 ✅
+== [4/4] 缺采窗口 API HTTP 校验（错位缺采 / 部分写入回退 / 非有限上报） ==
+== 缺采窗口 API 目标服务: http://127.0.0.1:8011 ==
+[PASS] GET /health -> 200
+[PASS] openapi 含 /api/v1/window-infer 与 /api/v1/infer_window
+[PASS] POST /api/v1/window-infer (gap) -> 200
+[PASS] gap: 回显窗口 start=1000 length=8
+[PASS] gap: cpu_relu 仅槽位 2/6 为 null
+[PASS] gap: acc_add 空位恰为槽位 {1,2,5,6}
+[PASS] gap: acc_add 有效槽数值正确
+[PASS] gap: alignment 报出全局缺采序号
+[PASS] gap: 跨端总字节 240（按实际复制载荷）
+[PASS] gap: 索引字节计入 160（x/scale 各 48 + bias 64），掩码 0
+[PASS] gap: 每笔复制 bytes == data+mask+index
+[PASS] gap: 首笔 x 稀疏 H2D = 24B 读数 + 48B 索引 = 72B
+[PASS] gap: 两端算子集合符合混合放置
+[PASS] gap: 与全程 CPU 空位+数值逐位一致
+  gap 摘要: 缺采窗口推理完成：窗口起始 1000、长度 8；cpu_relu 空位 2/8（序号 [1002, 1006]）; acc_add 空位 4/8（序号 [1001, 1002, 1005, 1006]）；CPU 实际执行 2 个算子、模拟加速端 3 个算子；跨端复制合计 240B（H2D 240/D2H 0；值缓冲 80B + 掩码 0B + 索引 160B）；空位与数值和全程 CPU 逐位一致=True。
+[PASS] POST /api/v1/window-infer (gap_fault) -> 200
+[PASS] gap_fault: 记录 acc_mul 4/8 部分写入
+[PASS] gap_fault: 重算 acc_mul, acc_add；保留 cpu_clamp/cpu_relu/acc_relu
+[PASS] gap_fault: 记账 H2D=144 / D2H=40 / total=184
+[PASS] gap_fault: 回退 D2H acc_relu 含 32B 值 + 8B 掩码 = 40B
+[PASS] gap_fault: 明细合计 值80 + 掩码8 + 索引96 = 184
+[PASS] gap_fault: 结果空位与数值和无故障 gap 完全相等
+[PASS] gap_fault: 与全程 CPU 空位+数值逐位一致
+  gap_fault 摘要: 缺采窗口推理完成并触发中途回退：窗口起始 1000、长度 8；cpu_relu 空位 2/8（序号 [1002, 1006]）; acc_add 空位 4/8（序号 [1001, 1002, 1005, 1006]）；加速端节点 acc_mul 仅写入 4/8 个窗口元素后报错，已按原回退规则将 acc_mul, acc_add 改由 CPU 完成，保留 3 个已完成节点；跨端复制 184B（H2D 144/D2H 40；值 80B + 掩码 8B + 索引 96B）；空位与数值和全程 CPU 一致=True。
+[PASS] POST /api/v1/window-infer (nonfinite) -> 400
+[PASS] nonfinite: error=non_finite_result 且报出输出名 big_mul 与序号 0
+[PASS] 别名 POST /api/v1/infer_window (gap) -> 200 且结果一致
+[PASS] 序号越界 -> 400 window_error
+[PASS] POST /api/v1/demo/window/gap -> 200 且含 alignment
+[PASS] 未知窗口 demo -> 404
+
+== 28/28 项窗口 HTTP 检查通过 ==
+缺采窗口端到端实测全部通过 ✅
+全部验证完成。uvicorn 日志见 /tmp/edge-uvicorn.log
