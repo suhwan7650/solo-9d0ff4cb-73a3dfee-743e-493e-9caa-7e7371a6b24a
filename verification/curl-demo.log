@@ -1,0 +1,62 @@
+### 1) GET /health
+{"status":"ok","service":"edge-hybrid-infer","version":"1.0.0","backends":["cpu","sim-accelerator"]}
+
+### 2) GET /docs
+HTTP 200, 1035 bytes
+Swagger UI
+swagger-ui
+
+### 3) POST /api/v1/infer <- samples/mixed.json
+request_id: cbf13654d7c7 | dtype: float32
+message: 混合执行完成：CPU 实际执行 2 个算子（含 clamp），模拟加速端实际执行 3 个算子；跨端复制合计 96 字节（H2D 96 / D2H 0）；与全程 CPU 逐位一致=True。
+results: {"cpu_relu": [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 0.0], "acc_add": [0.10000000149011612, -0.20000000298023224, 0.30000001192092896, 1.100000023841858, 2.5, 1.399999976158142, 1.4500000476837158, -0.800000011920929]}
+topo order: ['cpu_clamp', 'cpu_relu', 'acc_relu', 'acc_mul', 'acc_add']
+planned placement:
+  - cpu_clamp  clamp  -> cpu   [pinned]
+  - cpu_relu   relu   -> cpu   [pinned]
+  - acc_relu   relu   -> accel
+  - acc_mul    mul    -> accel
+  - acc_add    add    -> accel
+cpu_ops: [('cpu_clamp', 'clamp', 'ok'), ('cpu_relu', 'relu', 'ok')]
+accel_ops: [('acc_relu', 'relu', 'ok'), ('acc_mul', 'mul', 'ok'), ('acc_add', 'add', 'ok')]
+failed_attempts: []
+copies:
+  #1 host_to_accel  x          32B
+  #2 host_to_accel  scale      32B
+  #3 host_to_accel  bias       32B
+copy_bytes: {'host_to_accel': 96, 'accel_to_host': 0, 'total': 96}
+fault: null
+preserved: ['cpu_clamp', 'cpu_relu', 'acc_relu', 'acc_mul', 'acc_add']
+notes: []
+cpu_reference: exact_match=True allclose=True max_abs_diff=0.0
+
+### 4) POST /api/v1/infer <- samples/fault.json
+request_id: e448fc75922a | dtype: float32
+message: 混合执行完成并触发中途回退：加速端在节点 acc_mul 仅写入 4/8 个元素后报错，已将 acc_mul, acc_add 改由 CPU 完成；保留分支结果 3 个节点；CPU 成功算子 4 个、加速端成功算子 1 个；跨端复制 96 字节；与全程 CPU 逐位一致=True。
+results: {"cpu_relu": [0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 0.0], "acc_add": [0.10000000149011612, -0.20000000298023224, 0.30000001192092896, 1.100000023841858, 2.5, 1.399999976158142, 1.4500000476837158, -0.800000011920929]}
+topo order: ['cpu_clamp', 'cpu_relu', 'acc_relu', 'acc_mul', 'acc_add']
+planned placement:
+  - cpu_clamp  clamp  -> cpu   [pinned]
+  - cpu_relu   relu   -> cpu   [pinned]
+  - acc_relu   relu   -> accel
+  - acc_mul    mul    -> accel
+  - acc_add    add    -> accel
+cpu_ops: [('cpu_clamp', 'clamp', 'ok'), ('cpu_relu', 'relu', 'ok'), ('acc_mul', 'mul', 'recovered_cpu'), ('acc_add', 'add', 'recovered_cpu')]
+accel_ops: [('acc_relu', 'relu', 'ok')]
+failed_attempts: [('acc_mul', 'failed_partial', '仅写入 4/8 个元素后报错：SimulatedAcceleratorError: acc_mul kernel aborted after 4/8 partial writes')]
+copies:
+  #1 host_to_accel  x          32B
+  #2 host_to_accel  scale      32B
+  #3 accel_to_host  acc_relu   32B [fallback]
+copy_bytes: {'host_to_accel': 64, 'accel_to_host': 32, 'total': 96}
+fault: {"node": "acc_mul", "op": "mul", "attempted_device": "accel", "written_elements": 4, "total_elements": 8, "partial_write_bytes": 16, "error": "SimulatedAcceleratorError: acc_mul kernel aborted after 4/8 partial writes", "fallback_device": "cpu", "recomputed_nodes": ["acc_mul", "acc_add"], "preserved_nodes": ["cpu_clamp", "cpu_relu", "acc_relu"], "fallback_copy_seqs": [3]}
+preserved: ['cpu_clamp', 'cpu_relu', 'acc_relu']
+notes: []
+cpu_reference: exact_match=True allclose=True max_abs_diff=0.0
+
+### 5) POST /api/v1/demo/mixed (no body)
+混合执行完成：CPU 实际执行 2 个算子（含 clamp），模拟加速端实际执行 3 个算子；跨端复制合计 96 字节（H2D 96 / D2H 0）；与全程 CPU 逐位一致=True。
+
+### 6) invalid graph -> 400
+{"error":"graph_error","detail":"节点 'r' 引用了不存在的张量/节点 'ghost'"}
+HTTP 400
